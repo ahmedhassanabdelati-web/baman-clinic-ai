@@ -1,221 +1,158 @@
 import os
 from pathlib import Path
-
 import streamlit as st
-from dotenv import load_dotenv
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 from google import genai
-from google.genai import types
-
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
-
-DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-CLINIC_INFO_PATH = BASE_DIR / "clinic_info.md"
-
-
-def load_clinic_info() -> str:
-    if CLINIC_INFO_PATH.exists():
-        content = CLINIC_INFO_PATH.read_text(encoding="utf-8").strip()
-        if content:
-            return content
-    return "لا توجد بيانات عيادة مسجلة حاليًا في ملف clinic_info.md."
-
-
-def get_api_key() -> str:
-    key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not key or key == "AIza...":
-        return ""
-    return key
-
-
-def ask_gemini(api_key: str, model_name: str, history: list[dict], clinic_info: str) -> str:
-    client = genai.Client(api_key=api_key)
-
-    system_instruction = (
-        "أنت مساعد عيادة بأمان (B'Aman Clinic AI) الذكي.\n"
-        "أجب باللغة العربية بأسلوب واضح ومهذب ومختصر.\n"
-        "اعتمد بشكل أساسي على بيانات العيادة المرفقة بالأسفل ولا تختلق معلومات غير موجودة فيها.\n"
-        "إذا سأل المستخدم عن معلومة غير موجودة في البيانات، وضح ذلك بأدب واذكر أنك تستطيع مساعدته في البيانات المتوفرة.\n\n"
-        "--- بيانات العيادة ---\n"
-        f"{clinic_info}"
-    )
-
-    contents: list[types.Content] = []
-    for msg in history:
-        role = "user" if msg["role"] == "user" else "model"
-        contents.append(
-            types.Content(
-                role=role,
-                parts=[types.Part.from_text(text=msg["content"])],
-            )
-        )
-
-    response = client.models.generate_content(
-        model=model_name,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.3,
-        ),
-    )
-
-    text = (response.text or "").strip()
-    return text if text else "لم أتمكن من إنشاء رد مناسب الآن، جرّب إعادة صياغة السؤال."
-
 
 st.set_page_config(
-    page_title="B'Aman Clinic AI",
+    page_title="بأمان كلينك AI",
     page_icon="🏥",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
+# تنسيق RTL متوافق مع الموبايل بدون كسر الـ Sidebar
 st.markdown(
     """
     <style>
-        .stApp {
-            direction: rtl;
-            text-align: right;
-            background: linear-gradient(180deg, #f4f8fb 0%, #ffffff 42%);
-        }
+    html, body, [data-testid="stAppViewContainer"] {
+        overflow-x: hidden;
+        max-width: 100vw;
+    }
+
+    .stApp [data-testid="stMarkdownContainer"],
+    .stChatMessage,
+    .stChatMessage p,
+    .stChatMessage li,
+    .stChatInput textarea {
+        direction: rtl;
+        text-align: right;
+        unicode-bidi: plaintext;
+    }
+
+    section[data-testid="stSidebar"] {
+        direction: rtl;
+        text-align: right;
+        min-width: 250px !important;
+        max-width: 85vw !important;
+    }
+
+    .block-container {
+        padding-top: 2rem;
+        padding-bottom: 5rem;
+    }
+
+    @media (max-width: 768px) {
         .block-container {
-            max-width: 960px;
-            padding-top: 1.8rem;
-            padding-bottom: 5rem;
+            padding-left: 0.9rem !important;
+            padding-right: 0.9rem !important;
         }
-        .hero-card {
-            background: linear-gradient(135deg, #0f4c5c 0%, #1d7874 100%);
-            color: #ffffff;
-            padding: 22px 26px;
-            border-radius: 18px;
-            box-shadow: 0 10px 26px rgba(15, 76, 92, 0.14);
-            margin-bottom: 18px;
-        }
-        .hero-card h1 {
-            margin: 0 0 6px 0;
-            font-size: 1.85rem;
-            font-weight: 700;
-            color: #ffffff;
-        }
-        .hero-card p {
-            margin: 0;
-            font-size: 0.98rem;
-            opacity: 0.92;
-        }
-        [data-testid="stSidebar"] {
-            direction: rtl;
-            text-align: right;
-            background-color: #f8fbfc;
-            border-left: 1px solid #e2ecef;
-        }
-        [data-testid="stChatMessage"] {
-            border-radius: 14px;
-            padding: 10px 14px;
-            margin-bottom: 10px;
-            border: 1px solid #e6eef2;
-            background-color: #ffffff;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
-        }
-        .stChatInput textarea {
-            direction: rtl;
-            text-align: right;
-            border-radius: 12px;
-        }
-        .stButton > button {
-            width: 100%;
-            border-radius: 10px;
-            font-weight: 600;
-        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-api_key = get_api_key()
+
+def get_secret_or_env(key: str, default: str = "") -> str:
+    try:
+        if key in st.secrets and st.secrets[key]:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return os.getenv(key, default).strip()
+
+
+def load_clinic_info() -> str:
+    info_path = Path(__file__).parent / "clinic_info.md"
+    if info_path.exists():
+        return info_path.read_text(encoding="utf-8")
+    return ""
+
+
+api_key = get_secret_or_env("GEMINI_API_KEY")
+model_name = get_secret_or_env("GEMINI_MODEL", "gemini-3.5-flash-lite")
 clinic_info = load_clinic_info()
+
+# القائمة الجانبية (Sidebar)
+with st.sidebar:
+    st.title("لوحة التحكم")
+    st.caption("B'Aman Clinic AI")
+    if st.button("مسح المحادثة", use_container_width=True):
+        st.session_state.messages = []
+        st.rerun()
+
+    st.divider()
+    st.subheader("أسئلة سريعة")
+    quick_questions = [
+        "ما هي العيادات المتاحة؟",
+        "ما هي مواعيد العمل؟",
+        "كيف يمكنني حجز موعد؟",
+    ]
+    for q in quick_questions:
+        if st.button(q, key=f"q_{q}", use_container_width=True):
+            st.session_state.pending_prompt = q
+            st.rerun()
+
+st.title("🏥 بأمان كلينك AI")
+st.caption("مساعد ذكي للاستفسار عن العيادات، الخدمات، والمواعيد.")
+
+if not api_key:
+    st.error("مفتاح GEMINI_API_KEY غير مضبوط. أضفه في Streamlit Secrets أو ملف .env.")
+    st.stop()
 
 if "messages" not in st.session_state:
     st.session_state.messages = [
         {
             "role": "assistant",
-            "content": "أهلًا بك في **عيادة بأمان**. اسألني عن التخصصات، مواعيد العمل، العنوان، أو طرق الحجز.",
+            "content": "أهلًا بك في عيادة بأمان. كيف يمكنني مساعدتك اليوم؟",
         }
     ]
-
-with st.sidebar:
-    st.markdown("### لوحة التحكم")
-    if api_key:
-        st.success("مفتاح Gemini مفعّل")
-    else:
-        st.warning("ضع مفتاح GEMINI_API_KEY الحقيقي في ملف .env ثم أعد التشغيل.")
-
-    model_name = st.text_input("اسم الموديل", value=DEFAULT_MODEL)
-    st.caption(f"ملف البيانات: `{CLINIC_INFO_PATH.name}`")
-
-    with st.expander("معاينة بيانات العيادة"):
-        st.markdown(clinic_info)
-
-    if st.button("مسح المحادثة", type="secondary"):
-        st.session_state.messages = [
-            {
-                "role": "assistant",
-                "content": "تم بدء محادثة جديدة. كيف يمكنني مساعدتك؟",
-            }
-        ]
-        st.rerun()
-
-st.markdown(
-    """
-    <div class="hero-card">
-        <h1>B'Aman Clinic AI</h1>
-        <p>مساعد عيادة بأمان الذكي — إجابات فورية مبنية على بيانات العيادة</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-quick_cols = st.columns(4)
-quick_prompts = [
-    ("العيادات", "ما هي العيادات والتخصصات المتاحة؟"),
-    ("المواعيد", "ما هي مواعيد العمل؟"),
-    ("العنوان", "أين يقع موقع العيادة؟"),
-    ("الحجز", "كيف يمكنني الحجز والتواصل؟"),
-]
-
-selected_prompt = None
-for col, (label, prompt_text) in zip(quick_cols, quick_prompts):
-    with col:
-        if st.button(label, key=f"quick_{label}"):
-            selected_prompt = prompt_text
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
-chat_input = st.chat_input("اسأل عن مواعيد أو خدمات العيادة...")
-user_prompt = chat_input or selected_prompt
+prompt = st.chat_input("اسأل عن مواعيد أو خدمات العيادة...")
+if "pending_prompt" in st.session_state and st.session_state.pending_prompt:
+    prompt = st.session_state.pending_prompt
+    st.session_state.pending_prompt = None
 
-if user_prompt:
-    st.session_state.messages.append({"role": "user", "content": user_prompt})
+if prompt:
+    st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
-        st.markdown(user_prompt)
+        st.markdown(prompt)
+
+    system_instruction = (
+        "أنت مساعد ذكي لعيادة بأمان. أجب باللغة العربية بشكل واضح ومنظم ومختصر. "
+        "إذا لم تجد معلومة في بيانات العيادة، وضح ذلك بأمانة."
+    )
+    if clinic_info:
+        system_instruction += f"\n\nمعلومات العيادة:\n{clinic_info}"
+
+    conversation_text = "\n".join(
+        f"{'المستخدم' if m['role'] == 'user' else 'المساعد'}: {m['content']}"
+        for m in st.session_state.messages[-8:]
+    )
 
     with st.chat_message("assistant"):
-        if not api_key:
-            reply = "لم يتم العثور على مفتاح `GEMINI_API_KEY` صالح في ملف `.env`. أضفه ثم أعد تشغيل التطبيق."
-            st.warning(reply)
-        else:
-            with st.spinner("جاري تجهيز الرد..."):
-                try:
-                    reply = ask_gemini(
-                        api_key=api_key,
-                        model_name=model_name.strip() or DEFAULT_MODEL,
-                        history=st.session_state.messages,
-                        clinic_info=clinic_info,
-                    )
-                    st.markdown(reply)
-                except Exception as exc:
-                    reply = f"حدث خطأ أثناء الاتصال بـ Gemini: `{exc}`"
-                    st.error(reply)
+        with st.spinner("جاري إعداد الرد..."):
+            try:
+                client = genai.Client(api_key=api_key)
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=conversation_text,
+                    config={"system_instruction": system_instruction},
+                )
+                reply = (response.text or "لم أتمكن من إنشاء رد حاليًا.").strip()
+            except Exception as e:
+                reply = f"حدث خطأ أثناء الاتصال بالنموذج: {e}"
 
-    st.session_state.messages.append({"role": "assistant", "content": reply})
+        st.markdown(reply)
+        st.session_state.messages.append({"role": "assistant", "content": reply})
